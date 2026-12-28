@@ -93,10 +93,11 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
+
       - name: Install cargo-ndk & vcpkg
         run: |
           cargo install cargo-ndk
-          git clone https://github.com $HOME/vcpkg
+          git clone https://github.com/microsoft/vcpkg.git $HOME/vcpkg
           $HOME/vcpkg/bootstrap-vcpkg.sh -disableMetrics
 
       - name: Build Android APK (${{ matrix.arch }})
@@ -170,13 +171,12 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Setup vcpkg & Install C++ Dependencies
+      - name: Install C++ Dependencies via vcpkg
         shell: pwsh
         run: |
-          git clone https://github.com C:\vcpkg
-          C:\vcpkg\bootstrap-vcpkg.bat -disableMetrics
           C:\vcpkg\vcpkg.exe install libvpx:x64-windows-static libyuv:x64-windows-static opus:x64-windows-static aom:x64-windows-static
 
+      
       - name: Build Rust Core & Flutter Windows App
         shell: pwsh
         env:
