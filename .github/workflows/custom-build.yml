@@ -217,8 +217,8 @@ jobs:
         env:
           VCPKG_ROOT: C:\vcpkg
         run: |
-          cargo build --release --features flutter,hwcodec,virtual_display_driver
-          Copy-Item "target\release\librustdesk.dll" -Destination "flutter\windows\" -Force
+          cargo build --release --features flutter,hwcodec
+          Copy-Item "target\release\rustdesk.dll" -Destination "flutter\windows\" -Force
           cd flutter
           flutter pub get
           flutter build windows --release
