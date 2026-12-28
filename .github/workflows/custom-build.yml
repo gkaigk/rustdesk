@@ -38,27 +38,33 @@ jobs:
       - name: Inject Unified Permanent Password
         shell: bash
         run: |
-          python - << 'EOF'
+          python3 - << 'EOF'
           import re
           file_path = "libs/hbb_common/src/config.rs"
           with open(file_path, "r", encoding="utf-8") as f:
               content = f.read()
 
-          pattern = r"(pub\s+fn\s+get_password\s*\(\s*\)\s*->\s*String\s*\{)"
+          pattern = r"((?:pub(?:\([^)]+\))?\s+)?fn\s+get_preset_password_storage_and_salt\s*\(\s*\)\s*->\s*\(String,\s*String\)\s*\{)"
           replacement = r'''\1
               if let Some(pwd) = option_env!("FIXED_PASSWORD") {
                   if !pwd.is_empty() {
-                      return pwd.to_owned();
+                      return (pwd.to_owned(), String::new());
                   }
               }'''
 
           new_content, count = re.subn(pattern, replacement, content, count=1)
-          assert count == 1, "Failed to locate get_password() in libs/hbb_common/src/config.rs"
+          if count != 1:
+              for line in content.splitlines():
+                  if "password" in line and "fn " in line:
+                      print("Found password fn:", line)
+              raise AssertionError("Failed to locate get_preset_password_storage_and_salt() in config.rs")
 
           with open(file_path, "w", encoding="utf-8") as f:
               f.write(new_content)
-          print("Successfully injected FIXED_PASSWORD into get_password()")
+          print("Successfully injected FIXED_PASSWORD into get_preset_password_storage_and_salt()")
           EOF
+
+
 
 
 
@@ -124,27 +130,33 @@ jobs:
       - name: Inject Unified Permanent Password
         shell: bash
         run: |
-          python - << 'EOF'
+          python3 - << 'EOF'
           import re
           file_path = "libs/hbb_common/src/config.rs"
           with open(file_path, "r", encoding="utf-8") as f:
               content = f.read()
 
-          pattern = r"(pub\s+fn\s+get_password\s*\(\s*\)\s*->\s*String\s*\{)"
+          pattern = r"((?:pub(?:\([^)]+\))?\s+)?fn\s+get_preset_password_storage_and_salt\s*\(\s*\)\s*->\s*\(String,\s*String\)\s*\{)"
           replacement = r'''\1
               if let Some(pwd) = option_env!("FIXED_PASSWORD") {
                   if !pwd.is_empty() {
-                      return pwd.to_owned();
+                      return (pwd.to_owned(), String::new());
                   }
               }'''
 
           new_content, count = re.subn(pattern, replacement, content, count=1)
-          assert count == 1, "Failed to locate get_password() in libs/hbb_common/src/config.rs"
+          if count != 1:
+              for line in content.splitlines():
+                  if "password" in line and "fn " in line:
+                      print("Found password fn:", line)
+              raise AssertionError("Failed to locate get_preset_password_storage_and_salt() in config.rs")
 
           with open(file_path, "w", encoding="utf-8") as f:
               f.write(new_content)
-          print("Successfully injected FIXED_PASSWORD into get_password()")
+          print("Successfully injected FIXED_PASSWORD into get_preset_password_storage_and_salt()")
           EOF
+
+
 
 
       - name: Setup Rust
