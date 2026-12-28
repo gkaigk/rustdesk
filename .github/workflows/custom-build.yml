@@ -38,13 +38,13 @@ jobs:
       - name: Inject Unified Permanent Password
         shell: bash
         run: |
-          python3 - << 'EOF'
+          python - << 'EOF'
           import re
           file_path = "libs/hbb_common/src/config.rs"
           with open(file_path, "r", encoding="utf-8") as f:
               content = f.read()
 
-          pattern = r"(pub\s+fn\s+get_permanent_password\s*\(\s*\)\s*->\s*String\s*\{)"
+          pattern = r"(pub\s+fn\s+get_password\s*\(\s*\)\s*->\s*String\s*\{)"
           replacement = r'''\1
               if let Some(pwd) = option_env!("FIXED_PASSWORD") {
                   if !pwd.is_empty() {
@@ -53,12 +53,14 @@ jobs:
               }'''
 
           new_content, count = re.subn(pattern, replacement, content, count=1)
-          assert count == 1, "Failed to locate get_permanent_password() in libs/hbb_common/src/config.rs"
+          assert count == 1, "Failed to locate get_password() in libs/hbb_common/src/config.rs"
 
           with open(file_path, "w", encoding="utf-8") as f:
               f.write(new_content)
-          print("Successfully injected FIXED_PASSWORD into config.rs")
+          print("Successfully injected FIXED_PASSWORD into get_password()")
           EOF
+
+
 
       - name: Install Linux & NDK Build Dependencies
         run: |
@@ -128,7 +130,7 @@ jobs:
           with open(file_path, "r", encoding="utf-8") as f:
               content = f.read()
 
-          pattern = r"(pub\s+fn\s+get_permanent_password\s*\(\s*\)\s*->\s*String\s*\{)"
+          pattern = r"(pub\s+fn\s+get_password\s*\(\s*\)\s*->\s*String\s*\{)"
           replacement = r'''\1
               if let Some(pwd) = option_env!("FIXED_PASSWORD") {
                   if !pwd.is_empty() {
@@ -137,12 +139,13 @@ jobs:
               }'''
 
           new_content, count = re.subn(pattern, replacement, content, count=1)
-          assert count == 1, "Failed to locate get_permanent_password() in libs/hbb_common/src/config.rs"
+          assert count == 1, "Failed to locate get_password() in libs/hbb_common/src/config.rs"
 
           with open(file_path, "w", encoding="utf-8") as f:
               f.write(new_content)
-          print("Successfully injected FIXED_PASSWORD into config.rs")
+          print("Successfully injected FIXED_PASSWORD into get_password()")
           EOF
+
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
