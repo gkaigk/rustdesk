@@ -10,6 +10,7 @@ env:
   CARGO_TERM_COLOR: always
   RENDEZVOUS_SERVER: ${{ secrets.RENDEZVOUS_SERVER }}
   RS_PUB_KEY: ${{ secrets.RS_PUB_KEY }}
+  API_SERVER: ${{ secrets.API_SERVER }}
   FIXED_PASSWORD: ${{ secrets.FIXED_PASSWORD }}
 
 jobs:
