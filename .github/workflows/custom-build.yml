@@ -101,9 +101,8 @@ jobs:
           $HOME/vcpkg/bootstrap-vcpkg.sh -disableMetrics
 
       - name: Build Android APK (${{ matrix.arch }})
-        env:
-          VCPKG_ROOT: ${{ runner.home }}/vcpkg
         run: |
+          export VCPKG_ROOT="$HOME/vcpkg"
           export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/26.1.10909125"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
           set +o pipefail
@@ -112,7 +111,7 @@ jobs:
 
           # 1. 编译对应架构的 Android C++ 依赖 (vcpkg)
           bash ./flutter/build_android_deps.sh "${{ matrix.arch }}"
-
+      
           # 2. 编译 Rust 核心库并拷贝到 jniLibs
           case "${{ matrix.arch }}" in
             arm64-v8a)
