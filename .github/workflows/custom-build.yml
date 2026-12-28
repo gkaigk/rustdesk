@@ -103,12 +103,47 @@ jobs:
       - name: Build Android APK (${{ matrix.arch }})
         env:
           VCPKG_ROOT: ${{ runner.home }}/vcpkg
-          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/26.1.10909125
         run: |
-          yes | $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager "ndk;26.1.10909125"
+          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/26.1.10909125"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+          set +o pipefail
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;26.1.10909125"
+          set -o pipefail
+
+          # 1. 编译对应架构的 Android C++ 依赖 (vcpkg)
+          bash ./flutter/build_android_deps.sh "${{ matrix.arch }}"
+
+          # 2. 编译 Rust 核心库并拷贝到 jniLibs
+          case "${{ matrix.arch }}" in
+            arm64-v8a)
+              chmod +x ./flutter/ndk_arm64.sh
+              ./flutter/ndk_arm64.sh
+              mkdir -p ./flutter/android/app/src/main/jniLibs/arm64-v8a
+              cp ./target/aarch64-linux-android/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so
+              FLUTTER_TARGET="android-arm64"
+              ;;
+            armeabi-v7a)
+              chmod +x ./flutter/ndk_arm.sh
+              ./flutter/ndk_arm.sh
+              mkdir -p ./flutter/android/app/src/main/jniLibs/armeabi-v7a
+              cp ./target/armv7-linux-androideabi/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/armeabi-v7a/librustdesk.so
+              FLUTTER_TARGET="android-arm"
+              ;;
+            x86_64)
+              chmod +x ./flutter/ndk_x64.sh
+              ./flutter/ndk_x64.sh
+              mkdir -p ./flutter/android/app/src/main/jniLibs/x86_64
+              cp ./target/x86_64-linux-android/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/x86_64/librustdesk.so
+              FLUTTER_TARGET="android-x64"
+              ;;
+          esac
+
+          # 3. 打包对应架构的 Release APK
           cd flutter
-          chmod +x build_android.sh
-          ./build_android.sh ${{ matrix.arch }}
+          flutter pub get
+          flutter build apk --target-platform "$FLUTTER_TARGET" --release --android-skip-build-dependency-validation
+
+
 
       - name: Upload Android APK (${{ matrix.arch }})
         uses: actions/upload-artifact@v4
