@@ -64,18 +64,16 @@ jobs:
           print("Successfully injected FIXED_PASSWORD into get_preset_password_storage_and_salt()")
           EOF
 
-
-
-
-
       - name: Install Linux & NDK Build Dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang cmake ninja-build pkg-config libgtk-3-dev \
             liblzma-dev libstdc++-12-dev gcc-multilib g++-multilib \
+            nasm yasm autoconf automake libtool \
             curl wget unzip git
 
+      
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
