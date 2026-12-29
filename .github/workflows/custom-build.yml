@@ -220,14 +220,16 @@ jobs:
           Copy-Item "vcpkg_installed\x64-windows-static" -Destination "C:\vcpkg\installed\" -Recurse -Force
 
 
-
-      
       - name: Build Rust Core & Flutter Windows App
         shell: pwsh
         env:
           VCPKG_ROOT: C:\vcpkg
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
         run: |
-          # === 生成桥接文件 (完整参数) ===
+          # === 1. 安装 LLVM 提供 libclang.dll（flutter_rust_bridge 必需） ===
+          choco install llvm -y --no-progress
+
+          # === 2. 生成桥接文件 ===
           cargo install flutter_rust_bridge_codegen --version 1.82.6
           cargo install cargo-expand
           Push-Location flutter; flutter pub get; Pop-Location
@@ -238,13 +240,14 @@ jobs:
             --extra-c-output-path flutter/macos/Runner/ `
             --rust-output src/bridge_generated.rs
           if (-not (Test-Path "src\bridge_generated.rs")) { throw "bridge_generated.rs was not generated!" }
-          Get-ChildItem src\bridge_generated*
 
+          # === 3. 编译 Rust 核心与 Flutter 桌面端 ===
           cargo build --release --features flutter
           Copy-Item "target\release\rustdesk.dll" -Destination "flutter\windows\" -Force
           cd flutter
           flutter pub get
           flutter build windows --release
+
 
       - name: Package Windows Build
         shell: pwsh
