@@ -36,7 +36,6 @@ jobs:
       - name: Checkout source code
         uses: actions/checkout@v4
         with:
-          ref: '1.5.5'
           submodules: recursive
 
       - name: Inject Unified Permanent Password
@@ -159,7 +158,6 @@ jobs:
       - name: Checkout source code
         uses: actions/checkout@v4
         with:
-          ref: '1.5.5'
           submodules: recursive
 
       - name: Inject Unified Permanent Password
