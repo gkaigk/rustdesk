@@ -109,12 +109,18 @@ jobs:
           yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;26.1.10909125"
           set -o pipefail
           
-          # === 新增：在编译 Rust 之前生成桥接文件 ===
-          cargo install flutter_rust_bridge_codegen --version 1.82.6 
+          # === 生成桥接文件 (完整参数) ===
+          cargo install flutter_rust_bridge_codegen --version 1.82.6
           cargo install cargo-expand
           (cd flutter && flutter pub get)
-          CXXFLAGS="-include cstdint" flutter_rust_bridge_codegen --rust-input src/flutter_ffi.rs --dart-output flutter/lib/generated_bridge.dart --rust-output src/bridge_generated.rs
-          # ==========================================
+          CXXFLAGS="-include cstdint" flutter_rust_bridge_codegen \
+            --rust-input src/flutter_ffi.rs \
+            --dart-output flutter/lib/generated_bridge.dart \
+            --c-output flutter/ios/Runner/bridge_generated.h \
+            --extra-c-output-path flutter/macos/Runner/ \
+            --rust-output src/bridge_generated.rs
+          ls -la src/bridge_generated*
+
           
           # 1. 编译对应架构的 Android C++ 依赖 (vcpkg)
           bash ./flutter/build_android_deps.sh "${{ matrix.arch }}"
@@ -219,12 +225,18 @@ jobs:
         env:
           VCPKG_ROOT: C:\vcpkg
         run: |
-          # === 新增：在编译 Rust 之前生成桥接文件 ===
-          cargo install flutter_rust_bridge_codegen --version 1.82.6 
+          # === 生成桥接文件 (完整参数) ===
+          cargo install flutter_rust_bridge_codegen --version 1.82.6
           cargo install cargo-expand
           Push-Location flutter; flutter pub get; Pop-Location
-          flutter_rust_bridge_codegen --rust-input src/flutter_ffi.rs --dart-output flutter/lib/generated_bridge.dart --rust-output src/bridge_generated.rs
-          # ==========================================
+          flutter_rust_bridge_codegen `
+            --rust-input src/flutter_ffi.rs `
+            --dart-output flutter/lib/generated_bridge.dart `
+            --c-output flutter/ios/Runner/bridge_generated.h `
+            --extra-c-output-path flutter/macos/Runner/ `
+            --rust-output src/bridge_generated.rs
+          Get-ChildItem src\bridge_generated*
+
           cargo build --release --features flutter
           Copy-Item "target\release\rustdesk.dll" -Destination "flutter\windows\" -Force
           cd flutter
