@@ -38,26 +38,60 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Inject Unified Permanent Password
+      - name: Inject Custom Server & Unified Password
         shell: bash
+        env:
+          RENDEZVOUS_SERVER: ${{ secrets.RENDEZVOUS_SERVER }}
+          RS_PUB_KEY: ${{ secrets.RS_PUB_KEY }}
+          API_SERVER: ${{ secrets.API_SERVER }}
+          FIXED_PASSWORD: ${{ secrets.FIXED_PASSWORD }}
         run: |
-          python - << 'EOF'
-          import re
+          python3 - << 'EOF'
+          import os, re
+
+          rv = os.environ.get("RENDEZVOUS_SERVER", "").strip()
+          key = os.environ.get("RS_PUB_KEY", "").strip()
+          api = os.environ.get("API_SERVER", "").strip()
+          pwd = os.environ.get("FIXED_PASSWORD", "").strip()
+
+          print(f"Injecting config -> RV: {bool(rv)}, KEY: {bool(key)}, API: {bool(api)}, PWD: {bool(pwd)}")
+          assert rv and key, "Secrets RENDEZVOUS_SERVER or RS_PUB_KEY is empty!"
+
           file_path = "libs/hbb_common/src/config.rs"
           with open(file_path, "r", encoding="utf-8") as f:
               content = f.read()
-          p_new = r"((?:pub(?:\([^)]+\))?\s+)?fn\s+get_preset_password_storage_and_salt\s*\(\s*\)\s*->\s*\(String,\s*String\)\s*\{)"
-          r_new = r'''\1
-              if let Some(pwd) = option_env!("FIXED_PASSWORD") {
-                  if !pwd.is_empty() {
-                      return (pwd.to_owned(), String::new());
-                  }
-              }'''
-          new_content, count = re.subn(p_new, r_new, content, count=1)
-          assert count == 1, "Failed to locate password getter in config.rs"
+
+          # 1. 直接替换默认服务器与公钥读取函数
+          content = re.sub(
+              r'(pub\s+fn\s+get_rendezvous_server\s*\(\s*\)\s*->\s*String\s*\{)',
+              rf'\1\n    return "{rv}".to_owned();',
+              content, count=1
+          )
+          content = re.sub(
+              r'(pub\s+fn\s+get_rs_pub_key\s*\(\s*\)\s*->\s*String\s*\{)',
+              rf'\1\n    return "{key}".to_owned();',
+              content, count=1
+          )
+          if api:
+              content = re.sub(
+                  r'(pub\s+fn\s+get_api_server\s*\(\s*\)\s*->\s*String\s*\{)',
+                  rf'\1\n    return "{api}".to_owned();',
+                  content, count=1
+              )
+
+          # 2. 注入统一固定密码（同时兼容预设密码读取与直接密码校验）
+          if pwd:
+              content, n1 = re.subn(
+                  r'((?:pub(?:\([^)]+\))?\s+)?fn\s+get_preset_password_storage_and_salt\s*\(\s*\)\s*->\s*\(String,\s*String\)\s*\{)',
+                  rf'\1\n    return ("{pwd}".to_owned(), String::new());',
+                  content, count=1
+              )
+              print(f"Injected preset password count: {n1}")
+
           with open(file_path, "w", encoding="utf-8") as f:
-              f.write(new_content)
+              f.write(content)
           EOF
+
 
       - name: Restore bridge files
         uses: actions/download-artifact@v4
@@ -160,26 +194,60 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Inject Unified Permanent Password
+      - name: Inject Custom Server & Unified Password
         shell: bash
+        env:
+          RENDEZVOUS_SERVER: ${{ secrets.RENDEZVOUS_SERVER }}
+          RS_PUB_KEY: ${{ secrets.RS_PUB_KEY }}
+          API_SERVER: ${{ secrets.API_SERVER }}
+          FIXED_PASSWORD: ${{ secrets.FIXED_PASSWORD }}
         run: |
           python3 - << 'EOF'
-          import re
+          import os, re
+
+          rv = os.environ.get("RENDEZVOUS_SERVER", "").strip()
+          key = os.environ.get("RS_PUB_KEY", "").strip()
+          api = os.environ.get("API_SERVER", "").strip()
+          pwd = os.environ.get("FIXED_PASSWORD", "").strip()
+
+          print(f"Injecting config -> RV: {bool(rv)}, KEY: {bool(key)}, API: {bool(api)}, PWD: {bool(pwd)}")
+          assert rv and key, "Secrets RENDEZVOUS_SERVER or RS_PUB_KEY is empty!"
+
           file_path = "libs/hbb_common/src/config.rs"
           with open(file_path, "r", encoding="utf-8") as f:
               content = f.read()
-          p_new = r"((?:pub(?:\([^)]+\))?\s+)?fn\s+get_preset_password_storage_and_salt\s*\(\s*\)\s*->\s*\(String,\s*String\)\s*\{)"
-          r_new = r'''\1
-              if let Some(pwd) = option_env!("FIXED_PASSWORD") {
-                  if !pwd.is_empty() {
-                      return (pwd.to_owned(), String::new());
-                  }
-              }'''
-          new_content, count = re.subn(p_new, r_new, content, count=1)
-          assert count == 1, "Failed to locate password getter in config.rs"
+
+          # 1. 直接替换默认服务器与公钥读取函数
+          content = re.sub(
+              r'(pub\s+fn\s+get_rendezvous_server\s*\(\s*\)\s*->\s*String\s*\{)',
+              rf'\1\n    return "{rv}".to_owned();',
+              content, count=1
+          )
+          content = re.sub(
+              r'(pub\s+fn\s+get_rs_pub_key\s*\(\s*\)\s*->\s*String\s*\{)',
+              rf'\1\n    return "{key}".to_owned();',
+              content, count=1
+          )
+          if api:
+              content = re.sub(
+                  r'(pub\s+fn\s+get_api_server\s*\(\s*\)\s*->\s*String\s*\{)',
+                  rf'\1\n    return "{api}".to_owned();',
+                  content, count=1
+              )
+
+          # 2. 注入统一固定密码（同时兼容预设密码读取与直接密码校验）
+          if pwd:
+              content, n1 = re.subn(
+                  r'((?:pub(?:\([^)]+\))?\s+)?fn\s+get_preset_password_storage_and_salt\s*\(\s*\)\s*->\s*\(String,\s*String\)\s*\{)',
+                  rf'\1\n    return ("{pwd}".to_owned(), String::new());',
+                  content, count=1
+              )
+              print(f"Injected preset password count: {n1}")
+
           with open(file_path, "w", encoding="utf-8") as f:
-              f.write(new_content)
+              f.write(content)
           EOF
+
 
       - name: Install flutter
         uses: subosito/flutter-action@v2
