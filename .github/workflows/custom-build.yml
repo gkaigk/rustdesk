@@ -108,7 +108,7 @@ jobs:
           set -o pipefail
           
           # === 新增：在编译 Rust 之前生成桥接文件 ===
-          cargo install flutter_rust_bridge_codegen --version 1.82.6
+          cargo install flutter_rust_bridge_codegen --version 1.82.6 cargo-expand
           (cd flutter && flutter pub get)
           flutter_rust_bridge_codegen --rust-input src/flutter_ffi.rs --dart-output flutter/lib/generated_bridge.dart --rust-output src/bridge_generated.rs
           # ==========================================
@@ -223,7 +223,7 @@ jobs:
           VCPKG_ROOT: C:\vcpkg
         run: |
           # === 新增：在编译 Rust 之前生成桥接文件 ===
-          cargo install flutter_rust_bridge_codegen --version 1.82.6
+          cargo install flutter_rust_bridge_codegen --version 1.82.6 cargo-expand
           Push-Location flutter; flutter pub get; Pop-Location
           flutter_rust_bridge_codegen --rust-input src/flutter_ffi.rs --dart-output flutter/lib/generated_bridge.dart --rust-output src/bridge_generated.rs
           # ==========================================
