@@ -69,9 +69,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang cmake ninja-build pkg-config libgtk-3-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             liblzma-dev libstdc++-12-dev gcc-multilib g++-multilib \
             nasm yasm autoconf automake libtool \
             curl wget unzip git
+
 
       
       - name: Setup Java 17
@@ -117,30 +119,22 @@ jobs:
           # 1. 编译对应架构的 Android C++ 依赖 (vcpkg)
           bash ./flutter/build_android_deps.sh "${{ matrix.arch }}"
       
-          # 2. 编译 Rust 核心库并拷贝到 jniLibs
+          # 2. 编译 Rust 核心库并拷贝到 jniLibs (明确禁用桌面端 gstreamer 等默认特性)
           case "${{ matrix.arch }}" in
             arm64-v8a)
-              chmod +x ./flutter/ndk_arm64.sh
-              ./flutter/ndk_arm64.sh
-              mkdir -p ./flutter/android/app/src/main/jniLibs/arm64-v8a
-              cp ./target/aarch64-linux-android/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so
+              cargo ndk -t arm64-v8a -o ./flutter/android/app/src/main/jniLibs build --release --no-default-features --features flutter
               FLUTTER_TARGET="android-arm64"
               ;;
             armeabi-v7a)
-              chmod +x ./flutter/ndk_arm.sh
-              ./flutter/ndk_arm.sh
-              mkdir -p ./flutter/android/app/src/main/jniLibs/armeabi-v7a
-              cp ./target/armv7-linux-androideabi/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/armeabi-v7a/librustdesk.so
+              cargo ndk -t armeabi-v7a -o ./flutter/android/app/src/main/jniLibs build --release --no-default-features --features flutter
               FLUTTER_TARGET="android-arm"
               ;;
             x86_64)
-              chmod +x ./flutter/ndk_x64.sh
-              ./flutter/ndk_x64.sh
-              mkdir -p ./flutter/android/app/src/main/jniLibs/x86_64
-              cp ./target/x86_64-linux-android/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/x86_64/librustdesk.so
+              cargo ndk -t x86_64 -o ./flutter/android/app/src/main/jniLibs build --release --no-default-features --features flutter
               FLUTTER_TARGET="android-x64"
               ;;
           esac
+
 
           # 3. 打包对应架构的 Release APK
           cd flutter
