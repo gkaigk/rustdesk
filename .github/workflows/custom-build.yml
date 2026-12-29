@@ -225,7 +225,7 @@ jobs:
           Push-Location flutter; flutter pub get; Pop-Location
           flutter_rust_bridge_codegen --rust-input src/flutter_ffi.rs --dart-output flutter/lib/generated_bridge.dart --rust-output src/bridge_generated.rs
           # ==========================================
-          cargo build --release --features flutter,hwcodec
+          cargo build --release --features flutter
           Copy-Item "target\release\rustdesk.dll" -Destination "flutter\windows\" -Force
           cd flutter
           flutter pub get
