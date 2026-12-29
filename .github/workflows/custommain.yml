@@ -249,8 +249,28 @@ jobs:
           flutter build apk --release --target-platform ${{ matrix.job.flutter_target }} --split-per-abi
           popd
 
-      - name: Upload Android APK
+      - name: Setup Android Build-Tools Version
+        shell: bash
+        run: |
+          BUILD_TOOL_VERSION=$(ls "$ANDROID_SDK_ROOT/build-tools/" | sort -V | tail -n 1)
+          echo "ANDROID_SIGN_TOOL_VERSION=$BUILD_TOOL_VERSION" >> $GITHUB_ENV
+          echo "Using build-tools version: $BUILD_TOOL_VERSION"
+
+      - name: Sign Android APK
+        id: sign-rustdesk
+        uses: r0adkll/sign-android-release@v1
+        with:
+          releaseDirectory: flutter/build/app/outputs/flutter-apk
+          signingKeyBase64: ${{ secrets.ANDROID_SIGNING_KEY }}
+          alias: ${{ secrets.ANDROID_ALIAS }}
+          keyStorePassword: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
+          keyPassword: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        env:
+          BUILD_TOOLS_VERSION: ${{ env.ANDROID_SIGN_TOOL_VERSION }}
+
+      - name: Upload Signed Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: rustdesk-android-${{ matrix.job.arch }}
-          path: flutter/build/app/outputs/flutter-apk/*.apk
+          name: rustdesk-android-${{ matrix.job.arch }}-signed
+          path: ${{ steps.sign-rustdesk.outputs.signedReleaseFile }}
+   
