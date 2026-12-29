@@ -213,6 +213,8 @@ jobs:
         shell: pwsh
         run: |
           C:\vcpkg\vcpkg.exe install --triplet=x64-windows-static
+          Copy-Item "vcpkg_installed\*" -Destination "C:\vcpkg\installed\" -Recurse -Force
+
 
       
       - name: Build Rust Core & Flutter Windows App
