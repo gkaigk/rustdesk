@@ -113,7 +113,7 @@ jobs:
           cargo install flutter_rust_bridge_codegen --version 1.82.6 
           cargo install cargo-expand
           (cd flutter && flutter pub get)
-          flutter_rust_bridge_codegen --rust-input src/flutter_ffi.rs --dart-output flutter/lib/generated_bridge.dart --rust-output src/bridge_generated.rs
+          CC=clang CXX=clang++ flutter_rust_bridge_codegen --rust-input src/flutter_ffi.rs --dart-output flutter/lib/generated_bridge.dart --rust-output src/bridge_generated.rs
           # ==========================================
           
           # 1. 编译对应架构的 Android C++ 依赖 (vcpkg)
