@@ -1,0 +1,258 @@
+name: Build RustDesk (Windows & Android)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+
+env:
+  RUST_VERSION: "1.75"
+  CARGO_NDK_VERSION: "3.1.2"
+  LLVM_VERSION: "15.0.6"
+  FLUTTER_VERSION: "3.24.5"
+  ANDROID_FLUTTER_VERSION: "3.24.5"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  VERSION: "1.5.5"
+  NDK_VERSION: "r28c"
+  RENDEZVOUS_SERVER: ${{ secrets.RENDEZVOUS_SERVER }}
+  RS_PUB_KEY: ${{ secrets.RS_PUB_KEY }}
+  API_SERVER: ${{ secrets.API_SERVER }}
+  FIXED_PASSWORD: ${{ secrets.FIXED_PASSWORD }}
+
+jobs:
+  # 1. 直接复用官方 bridge.yml 生成完全匹配的桥接文件
+  generate-bridge:
+    uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: false
+
+  # 2. 编译 Windows x64 客户端（复用官方预编译引擎与 vcpkg 逻辑）
+  build-windows:
+    name: Build Windows x64
+    needs: [generate-bridge]
+    runs-on: windows-2022
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+        with:
+          ref: '1.5.5'
+          submodules: recursive
+
+      - name: Inject Unified Permanent Password
+        shell: bash
+        run: |
+          python - << 'EOF'
+          import re
+          file_path = "libs/hbb_common/src/config.rs"
+          with open(file_path, "r", encoding="utf-8") as f:
+              content = f.read()
+          p_new = r"((?:pub(?:\([^)]+\))?\s+)?fn\s+get_preset_password_storage_and_salt\s*\(\s*\)\s*->\s*\(String,\s*String\)\s*\{)"
+          r_new = r'''\1
+              if let Some(pwd) = option_env!("FIXED_PASSWORD") {
+                  if !pwd.is_empty() {
+                      return (pwd.to_owned(), String::new());
+                  }
+              }'''
+          new_content, count = re.subn(p_new, r_new, content, count=1)
+          assert count == 1, "Failed to locate password getter in config.rs"
+          with open(file_path, "w", encoding="utf-8") as f:
+              f.write(new_content)
+          EOF
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@v4
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Install LLVM and Clang
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: ${{ env.LLVM_VERSION }}
+
+      - name: Install flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
+
+      - name: Patch flutter
+        shell: bash
+        run: |
+          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff $(dirname $(dirname $(which flutter)))
+          cd $(dirname $(dirname $(which flutter)))
+          git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
+
+      - name: Get Flutter packages
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-pc-windows-msvc
+          components: "rustfmt"
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+
+      - name: Install vcpkg dependencies
+        env:
+          VCPKG_BINARY_SOURCES: clear
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        shell: bash
+        run: |
+          $VCPKG_ROOT/vcpkg install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"
+
+      - name: Build Windows App
+        run: |
+          python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+          mv ./flutter/build/windows/x64/runner/Release ./rustdesk
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustdesk-windows-x64
+          path: ./rustdesk
+
+  # 3. 并发编译 Android 三架构 APK（复用官方 build_android_deps 与 ndk 脚本）
+  build-android:
+    name: Build Android ${{ matrix.job.arch }}
+    needs: [generate-bridge]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          - { arch: arm64-v8a, target: aarch64-linux-android, ndk_script: ndk_arm64.sh, flutter_target: android-arm64, abi_dir: arm64-v8a, cpp_arch: aarch64-linux-android }
+          - { arch: armeabi-v7a, target: armv7-linux-androideabi, ndk_script: ndk_arm.sh, flutter_target: android-arm, abi_dir: armeabi-v7a, cpp_arch: arm-linux-androideabi }
+          - { arch: x86_64, target: x86_64-linux-android, ndk_script: ndk_x64.sh, flutter_target: android-x64, abi_dir: x86_64, cpp_arch: x86_64-linux-android }
+    steps:
+      - name: Free Disk Space
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: false
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: false
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake curl gcc-multilib git g++ g++-multilib \
+            libayatana-appindicator3-dev libasound2-dev libc6-dev libclang-dev \
+            libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgtk-3-dev libpulse-dev libva-dev libxcb-randr0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxdo-dev libxfixes-dev llvm-dev nasm ninja-build \
+            openjdk-17-jdk-headless pkg-config wget
+
+      - name: Checkout source code
+        uses: actions/checkout@v4
+        with:
+          ref: '1.5.5'
+          submodules: recursive
+
+      - name: Inject Unified Permanent Password
+        shell: bash
+        run: |
+          python3 - << 'EOF'
+          import re
+          file_path = "libs/hbb_common/src/config.rs"
+          with open(file_path, "r", encoding="utf-8") as f:
+              content = f.read()
+          p_new = r"((?:pub(?:\([^)]+\))?\s+)?fn\s+get_preset_password_storage_and_salt\s*\(\s*\)\s*->\s*\(String,\s*String\)\s*\{)"
+          r_new = r'''\1
+              if let Some(pwd) = option_env!("FIXED_PASSWORD") {
+                  if !pwd.is_empty() {
+                      return (pwd.to_owned(), String::new());
+                  }
+              }'''
+          new_content, count = re.subn(p_new, r_new, content, count=1)
+          assert count == 1, "Failed to locate password getter in config.rs"
+          with open(file_path, "w", encoding="utf-8") as f:
+              f.write(new_content)
+          EOF
+
+      - name: Install flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.ANDROID_FLUTTER_VERSION }}
+
+      - name: Patch flutter
+        run: |
+          cd $(dirname $(dirname $(which flutter)))
+          git apply ${{ github.workspace }}/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff
+
+      - name: Get Flutter packages
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          add-to-path: true
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+
+      - name: Install vcpkg dependencies
+        env:
+          VCPKG_BINARY_SOURCES: clear
+        shell: bash
+        run: ./flutter/build_android_deps.sh "${{ matrix.job.arch }}"
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@v4
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: "rustfmt"
+
+      - name: Build rustdesk lib & APK
+        shell: bash
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+        run: |
+          export PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
+          rustup target add ${{ matrix.job.target }}
+          cargo install cargo-ndk --version ${{ env.CARGO_NDK_VERSION }} --locked
+          ./flutter/${{ matrix.job.ndk_script }}
+
+          mkdir -p ./flutter/android/app/src/main/jniLibs/${{ matrix.job.abi_dir }}
+          cp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/${{ matrix.job.cpp_arch }}/libc++_shared.so ./flutter/android/app/src/main/jniLibs/${{ matrix.job.abi_dir }}/
+          cp ./target/${{ matrix.job.target }}/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/${{ matrix.job.abi_dir }}/librustdesk.so
+
+          sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" ./flutter/android/gradle.properties
+          sed -i "s/signingConfigs.release/signingConfigs.debug/g" ./flutter/android/app/build.gradle
+          pushd flutter
+          flutter build apk --release --target-platform ${{ matrix.job.flutter_target }} --split-per-abi
+          popd
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustdesk-android-${{ matrix.job.arch }}
+          path: flutter/build/app/outputs/flutter-apk/*.apk
