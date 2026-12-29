@@ -127,21 +127,30 @@ jobs:
           ls -la src/bridge_generated*
         
      
-          # 2. 编译 Rust 核心库并拷贝到 jniLibs (明确禁用桌面端 gstreamer 等默认特性)
+          # 2. 编译 Rust 核心库并拷贝到 jniLibs
           case "${{ matrix.arch }}" in
             arm64-v8a)
-              cargo ndk -t arm64-v8a -o ./flutter/android/app/src/main/jniLibs build --release --no-default-features --features flutter
-              FLUTTER_TARGET="android-arm64"
+              export VCPKG_TRIPLET="arm64-android"
+              export FLUTTER_TARGET="android-arm64"
               ;;
             armeabi-v7a)
-              cargo ndk -t armeabi-v7a -o ./flutter/android/app/src/main/jniLibs build --release --no-default-features --features flutter
-              FLUTTER_TARGET="android-arm"
+              export VCPKG_TRIPLET="arm-neon-android"
+              export FLUTTER_TARGET="android-arm"
               ;;
             x86_64)
-              cargo ndk -t x86_64 -o ./flutter/android/app/src/main/jniLibs build --release --no-default-features --features flutter
-              FLUTTER_TARGET="android-x64"
+              export VCPKG_TRIPLET="x64-android"
+              export FLUTTER_TARGET="android-x64"
               ;;
           esac
+
+          export LIBOPUS_STATIC=1
+          export LIBOPUS_LIB_DIR="$VCPKG_ROOT/installed/$VCPKG_TRIPLET/lib"
+          export LIBOPUS_INCLUDE_DIR="$VCPKG_ROOT/installed/$VCPKG_TRIPLET/include"
+          export PKG_CONFIG_ALLOW_CROSS=1
+          export PKG_CONFIG_PATH="$VCPKG_ROOT/installed/$VCPKG_TRIPLET/lib/pkgconfig"
+
+          cargo ndk -t "${{ matrix.arch }}" -o ./flutter/android/app/src/main/jniLibs build --release --no-default-features --features flutter
+
 
 
           # 3. 打包对应架构的 Release APK
