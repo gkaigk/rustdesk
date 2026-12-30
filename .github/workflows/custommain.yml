@@ -38,7 +38,7 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Inject Custom Server & Unified Password
+      - name: Inject Custom Server, Password & Disable Update/Tips
         shell: bash
         env:
           RENDEZVOUS_SERVER: ${{ secrets.RENDEZVOUS_SERVER }}
@@ -46,7 +46,8 @@ jobs:
           API_SERVER: ${{ secrets.API_SERVER }}
           FIXED_PASSWORD: ${{ secrets.FIXED_PASSWORD }}
         run: |
-          python3 - << 'EOF'
+          PYTHON_CMD=$(command -v python3 || command -v python)
+          $PYTHON_CMD - << 'EOF'
           import os, re
 
           rv = os.environ.get("RENDEZVOUS_SERVER", "").strip()
@@ -54,43 +55,94 @@ jobs:
           api = os.environ.get("API_SERVER", "").strip()
           pwd = os.environ.get("FIXED_PASSWORD", "").strip()
 
-          print(f"Injecting config -> RV: {bool(rv)}, KEY: {bool(key)}, API: {bool(api)}, PWD: {bool(pwd)}")
-          assert rv and key, "Secrets RENDEZVOUS_SERVER or RS_PUB_KEY is empty!"
-
-          file_path = "libs/hbb_common/src/config.rs"
-          with open(file_path, "r", encoding="utf-8") as f:
+          # ==========================================================
+          # 1. 修改 libs/hbb_common/src/config.rs (服务器、Key、密码、禁用更新选项)
+          # ==========================================================
+          config_path = "libs/hbb_common/src/config.rs"
+          with open(config_path, "r", encoding="utf-8") as f:
               content = f.read()
 
-          # 1. 直接替换默认服务器与公钥读取函数
-          content = re.sub(
+          content, n_rv1 = re.subn(
+              r'(pub\s+fn\s+get_rendezvous_servers\s*\(\s*\)\s*->\s*Vec<String>\s*\{)',
+              rf'\1\n    return vec!["{rv}".to_owned()];',
+              content, count=1
+          )
+          content, n_rv2 = re.subn(
               r'(pub\s+fn\s+get_rendezvous_server\s*\(\s*\)\s*->\s*String\s*\{)',
               rf'\1\n    return "{rv}".to_owned();',
               content, count=1
           )
-          content = re.sub(
+          content, n_key = re.subn(
               r'(pub\s+fn\s+get_rs_pub_key\s*\(\s*\)\s*->\s*String\s*\{)',
               rf'\1\n    return "{key}".to_owned();',
               content, count=1
           )
+
+          n_api1 = n_api2 = 0
           if api:
-              content = re.sub(
+              content, n_api1 = re.subn(
                   r'(pub\s+fn\s+get_api_server\s*\(\s*\)\s*->\s*String\s*\{)',
                   rf'\1\n    return "{api}".to_owned();',
                   content, count=1
               )
+              content, n_api2 = re.subn(
+                  r'(pub\s+fn\s+get_builtin_option\s*\(\s*k:\s*&str\s*\)\s*->\s*String\s*\{)',
+                  rf'\1\n    if k == "api-server" {{ return "{api}".to_owned(); }}\n    if k == "rendezvous-server" {{ return "{rv}".to_owned(); }}\n    if k == "enable-check-update" || k == "allow-auto-update" {{ return "N".to_owned(); }}',
+                  content, count=1
+              )
 
-          # 2. 注入统一固定密码（同时兼容预设密码读取与直接密码校验）
+          n_pwd = 0
           if pwd:
-              content, n1 = re.subn(
+              content, n_pwd = re.subn(
                   r'((?:pub(?:\([^)]+\))?\s+)?fn\s+get_preset_password_storage_and_salt\s*\(\s*\)\s*->\s*\(String,\s*String\)\s*\{)',
                   rf'\1\n    return ("{pwd}".to_owned(), String::new());',
                   content, count=1
               )
-              print(f"Injected preset password count: {n1}")
 
-          with open(file_path, "w", encoding="utf-8") as f:
+          print(f"Config match -> RV_VEC:{n_rv1}, RV_STR:{n_rv2}, KEY:{n_key}, API_FN:{n_api1}, BUILTIN:{n_api2}, PWD:{n_pwd}")
+          assert (n_rv1 + n_rv2 + n_api2) > 0, "Failed to match server config!"
+
+          with open(config_path, "w", encoding="utf-8") as f:
               f.write(content)
+
+          # ==========================================================
+          # 2. 修改 src/flutter_ffi.rs (彻底屏蔽版本更新检测 FFI 接口)
+          # ==========================================================
+          ffi_path = "src/flutter_ffi.rs"
+          if os.path.exists(ffi_path):
+              with open(ffi_path, "r", encoding="utf-8") as f:
+                  ffi_content = f.read()
+              ffi_content, n_upd = re.subn(
+                  r'(pub\s+fn\s+main_get_new_version\s*\(\s*\)\s*->\s*String\s*\{)',
+                  r'\1\n    return String::new();',
+                  ffi_content, count=1
+              )
+              print(f"Disabled update check FFI -> {n_upd}")
+              with open(ffi_path, "w", encoding="utf-8") as f:
+                  f.write(ffi_content)
+
+          # ==========================================================
+          # 3. 隐藏 Flutter 界面中的“自建服务器更快”提示横幅
+          # ==========================================================
+          dart_targets = [
+              "flutter/lib/common.dart",
+              "flutter/lib/desktop/pages/home_page.dart",
+              "flutter/lib/mobile/pages/home_page.dart",
+              "flutter/lib/models/model.dart"
+          ]
+          for dp in dart_targets:
+              if os.path.exists(dp):
+                  with open(dp, "r", encoding="utf-8") as f:
+                      dc = f.read()
+                  # 屏蔽官方自建服务器推广链接与提示开关
+                  dc_new = dc.replace("https://rustdesk.com", "")
+                  dc_new = re.sub(r'(bool\s+get\s+showSelfHost\w*\s*=>\s*)[^;]+;', r'\1false;', dc_new)
+                  if dc_new != dc:
+                      with open(dp, "w", encoding="utf-8") as f:
+                          f.write(dc_new)
+                      print(f"Patched self-host tip in {dp}")
           EOF
+
 
 
       - name: Restore bridge files
@@ -194,7 +246,7 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Inject Custom Server & Unified Password
+      - name: Inject Custom Server, Password & Disable Update/Tips
         shell: bash
         env:
           RENDEZVOUS_SERVER: ${{ secrets.RENDEZVOUS_SERVER }}
@@ -202,7 +254,8 @@ jobs:
           API_SERVER: ${{ secrets.API_SERVER }}
           FIXED_PASSWORD: ${{ secrets.FIXED_PASSWORD }}
         run: |
-          python3 - << 'EOF'
+          PYTHON_CMD=$(command -v python3 || command -v python)
+          $PYTHON_CMD - << 'EOF'
           import os, re
 
           rv = os.environ.get("RENDEZVOUS_SERVER", "").strip()
@@ -210,43 +263,94 @@ jobs:
           api = os.environ.get("API_SERVER", "").strip()
           pwd = os.environ.get("FIXED_PASSWORD", "").strip()
 
-          print(f"Injecting config -> RV: {bool(rv)}, KEY: {bool(key)}, API: {bool(api)}, PWD: {bool(pwd)}")
-          assert rv and key, "Secrets RENDEZVOUS_SERVER or RS_PUB_KEY is empty!"
-
-          file_path = "libs/hbb_common/src/config.rs"
-          with open(file_path, "r", encoding="utf-8") as f:
+          # ==========================================================
+          # 1. 修改 libs/hbb_common/src/config.rs (服务器、Key、密码、禁用更新选项)
+          # ==========================================================
+          config_path = "libs/hbb_common/src/config.rs"
+          with open(config_path, "r", encoding="utf-8") as f:
               content = f.read()
 
-          # 1. 直接替换默认服务器与公钥读取函数
-          content = re.sub(
+          content, n_rv1 = re.subn(
+              r'(pub\s+fn\s+get_rendezvous_servers\s*\(\s*\)\s*->\s*Vec<String>\s*\{)',
+              rf'\1\n    return vec!["{rv}".to_owned()];',
+              content, count=1
+          )
+          content, n_rv2 = re.subn(
               r'(pub\s+fn\s+get_rendezvous_server\s*\(\s*\)\s*->\s*String\s*\{)',
               rf'\1\n    return "{rv}".to_owned();',
               content, count=1
           )
-          content = re.sub(
+          content, n_key = re.subn(
               r'(pub\s+fn\s+get_rs_pub_key\s*\(\s*\)\s*->\s*String\s*\{)',
               rf'\1\n    return "{key}".to_owned();',
               content, count=1
           )
+
+          n_api1 = n_api2 = 0
           if api:
-              content = re.sub(
+              content, n_api1 = re.subn(
                   r'(pub\s+fn\s+get_api_server\s*\(\s*\)\s*->\s*String\s*\{)',
                   rf'\1\n    return "{api}".to_owned();',
                   content, count=1
               )
+              content, n_api2 = re.subn(
+                  r'(pub\s+fn\s+get_builtin_option\s*\(\s*k:\s*&str\s*\)\s*->\s*String\s*\{)',
+                  rf'\1\n    if k == "api-server" {{ return "{api}".to_owned(); }}\n    if k == "rendezvous-server" {{ return "{rv}".to_owned(); }}\n    if k == "enable-check-update" || k == "allow-auto-update" {{ return "N".to_owned(); }}',
+                  content, count=1
+              )
 
-          # 2. 注入统一固定密码（同时兼容预设密码读取与直接密码校验）
+          n_pwd = 0
           if pwd:
-              content, n1 = re.subn(
+              content, n_pwd = re.subn(
                   r'((?:pub(?:\([^)]+\))?\s+)?fn\s+get_preset_password_storage_and_salt\s*\(\s*\)\s*->\s*\(String,\s*String\)\s*\{)',
                   rf'\1\n    return ("{pwd}".to_owned(), String::new());',
                   content, count=1
               )
-              print(f"Injected preset password count: {n1}")
 
-          with open(file_path, "w", encoding="utf-8") as f:
+          print(f"Config match -> RV_VEC:{n_rv1}, RV_STR:{n_rv2}, KEY:{n_key}, API_FN:{n_api1}, BUILTIN:{n_api2}, PWD:{n_pwd}")
+          assert (n_rv1 + n_rv2 + n_api2) > 0, "Failed to match server config!"
+
+          with open(config_path, "w", encoding="utf-8") as f:
               f.write(content)
+
+          # ==========================================================
+          # 2. 修改 src/flutter_ffi.rs (彻底屏蔽版本更新检测 FFI 接口)
+          # ==========================================================
+          ffi_path = "src/flutter_ffi.rs"
+          if os.path.exists(ffi_path):
+              with open(ffi_path, "r", encoding="utf-8") as f:
+                  ffi_content = f.read()
+              ffi_content, n_upd = re.subn(
+                  r'(pub\s+fn\s+main_get_new_version\s*\(\s*\)\s*->\s*String\s*\{)',
+                  r'\1\n    return String::new();',
+                  ffi_content, count=1
+              )
+              print(f"Disabled update check FFI -> {n_upd}")
+              with open(ffi_path, "w", encoding="utf-8") as f:
+                  f.write(ffi_content)
+
+          # ==========================================================
+          # 3. 隐藏 Flutter 界面中的“自建服务器更快”提示横幅
+          # ==========================================================
+          dart_targets = [
+              "flutter/lib/common.dart",
+              "flutter/lib/desktop/pages/home_page.dart",
+              "flutter/lib/mobile/pages/home_page.dart",
+              "flutter/lib/models/model.dart"
+          ]
+          for dp in dart_targets:
+              if os.path.exists(dp):
+                  with open(dp, "r", encoding="utf-8") as f:
+                      dc = f.read()
+                  # 屏蔽官方自建服务器推广链接与提示开关
+                  dc_new = dc.replace("https://rustdesk.com", "")
+                  dc_new = re.sub(r'(bool\s+get\s+showSelfHost\w*\s*=>\s*)[^;]+;', r'\1false;', dc_new)
+                  if dc_new != dc:
+                      with open(dp, "w", encoding="utf-8") as f:
+                          f.write(dc_new)
+                      print(f"Patched self-host tip in {dp}")
           EOF
+
 
 
       - name: Install flutter
