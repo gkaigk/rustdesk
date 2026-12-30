@@ -128,28 +128,33 @@ jobs:
               print(f"Disabled update check FFI -> {n_upd}")
               with open(ffi_path, "w", encoding="utf-8") as f:
                   f.write(ffi_content)
+          # ==========================================================
+          # 3. 彻底隐藏主界面底部“如果需要更快连接速度，你可以选择自建服务器”提示
+          # ==========================================================
+          import glob
+          patched_files = 0
+          for dp in glob.glob("flutter/lib/**/*.dart", recursive=True):
+              with open(dp, "r", encoding="utf-8") as f:
+                  dc = f.read()
+              dc_new = dc
 
-          # ==========================================================
-          # 3. 隐藏 Flutter 界面中的“自建服务器更快”提示横幅
-          # ==========================================================
-          dart_targets = [
-              "flutter/lib/common.dart",
-              "flutter/lib/desktop/pages/home_page.dart",
-              "flutter/lib/mobile/pages/home_page.dart",
-              "flutter/lib/models/model.dart"
-          ]
-          for dp in dart_targets:
-              if os.path.exists(dp):
-                  with open(dp, "r", encoding="utf-8") as f:
-                      dc = f.read()
-                  # 屏蔽官方自建服务器推广链接与提示开关
-                  dc_new = dc.replace("https://rustdesk.com", "")
-                  dc_new = re.sub(r'(bool\s+get\s+showSelfHost\w*\s*=>\s*)[^;]+;', r'\1false;', dc_new)
-                  if dc_new != dc:
-                      with open(dp, "w", encoding="utf-8") as f:
-                          f.write(dc_new)
-                      print(f"Patched self-host tip in {dp}")
-          EOF
+              # 1) 屏蔽所有调用多语言 key 'setup_server_tip' 的提示文本渲染
+              dc_new = re.sub(
+                  r"translate\(\s*['\"]setup_server_tip['\"]\s*\)",
+                  "''",
+                  dc_new
+              )
+              # 2) 屏蔽所有点击打开官网的跳转链接
+              dc_new = re.sub(r"https?://(?:www\.)?rustdesk\.com[^\s'\"]*", "", dc_new)
+
+              if dc_new != dc:
+                  with open(dp, "w", encoding="utf-8") as f:
+                      f.write(dc_new)
+                  patched_files += 1
+                  print(f"Removed setup_server_tip in: {dp}")
+
+          print(f"Total dart files patched for self-host tip: {patched_files}")
+
 
 
 
@@ -383,26 +388,31 @@ jobs:
                   f.write(ffi_content)
 
           # ==========================================================
-          # 3. 隐藏 Flutter 界面中的“自建服务器更快”提示横幅
+          # 3. 彻底隐藏主界面底部“如果需要更快连接速度，你可以选择自建服务器”提示
           # ==========================================================
-          dart_targets = [
-              "flutter/lib/common.dart",
-              "flutter/lib/desktop/pages/home_page.dart",
-              "flutter/lib/mobile/pages/home_page.dart",
-              "flutter/lib/models/model.dart"
-          ]
-          for dp in dart_targets:
-              if os.path.exists(dp):
-                  with open(dp, "r", encoding="utf-8") as f:
-                      dc = f.read()
-                  # 屏蔽官方自建服务器推广链接与提示开关
-                  dc_new = dc.replace("https://rustdesk.com", "")
-                  dc_new = re.sub(r'(bool\s+get\s+showSelfHost\w*\s*=>\s*)[^;]+;', r'\1false;', dc_new)
-                  if dc_new != dc:
-                      with open(dp, "w", encoding="utf-8") as f:
-                          f.write(dc_new)
-                      print(f"Patched self-host tip in {dp}")
-          EOF
+          import glob
+          patched_files = 0
+          for dp in glob.glob("flutter/lib/**/*.dart", recursive=True):
+              with open(dp, "r", encoding="utf-8") as f:
+                  dc = f.read()
+              dc_new = dc
+
+              # 1) 屏蔽所有调用多语言 key 'setup_server_tip' 的提示文本渲染
+              dc_new = re.sub(
+                  r"translate\(\s*['\"]setup_server_tip['\"]\s*\)",
+                  "''",
+                  dc_new
+              )
+              # 2) 屏蔽所有点击打开官网的跳转链接
+              dc_new = re.sub(r"https?://(?:www\.)?rustdesk\.com[^\s'\"]*", "", dc_new)
+
+              if dc_new != dc:
+                  with open(dp, "w", encoding="utf-8") as f:
+                      f.write(dc_new)
+                  patched_files += 1
+                  print(f"Removed setup_server_tip in: {dp}")
+
+          print(f"Total dart files patched for self-host tip: {patched_files}")
 
 
 
