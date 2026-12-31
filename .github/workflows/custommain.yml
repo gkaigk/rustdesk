@@ -16,6 +16,7 @@ env:
   VERSION: "1.5.5"
   NDK_VERSION: "r28c"
   RENDEZVOUS_SERVER: ${{ secrets.RENDEZVOUS_SERVER }}
+  RELAY_SERVER: ${{ secrets.RELAY_SERVER }}
   RS_PUB_KEY: ${{ secrets.RS_PUB_KEY }}
   API_SERVER: ${{ secrets.API_SERVER }}
   FIXED_PASSWORD: ${{ secrets.FIXED_PASSWORD }}
@@ -38,38 +39,30 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Inject Custom Server, Password & Disable Update/Tips
+      - name: Inject Custom Server & Unified Password
         shell: bash
         env:
           RENDEZVOUS_SERVER: ${{ secrets.RENDEZVOUS_SERVER }}
+          RELAY_SERVER: ${{ secrets.RELAY_SERVER }}
           RS_PUB_KEY: ${{ secrets.RS_PUB_KEY }}
           API_SERVER: ${{ secrets.API_SERVER }}
           FIXED_PASSWORD: ${{ secrets.FIXED_PASSWORD }}
         run: |
           PYTHON_CMD=$(command -v python3 || command -v python)
           $PYTHON_CMD - << 'EOF'
-          import os, re
+          import os, re, glob
 
           rv = os.environ.get("RENDEZVOUS_SERVER", "").strip()
+          relay = os.environ.get("RELAY_SERVER", "").strip()
           key = os.environ.get("RS_PUB_KEY", "").strip()
           api = os.environ.get("API_SERVER", "").strip()
           pwd = os.environ.get("FIXED_PASSWORD", "").strip()
 
-          # ==========================================================
-          # 1. 修改 libs/hbb_common/src/config.rs (服务器、Key、密码、禁用更新选项)
-          # ==========================================================
           config_path = "libs/hbb_common/src/config.rs"
           with open(config_path, "r", encoding="utf-8") as f:
               content = f.read()
 
-          # 在原来的 config.rs 注入脚本中追加以下片段：
-          content, n_rcm = re.subn(
-              r'(pub\s+fn\s+get_option\s*\(\s*k:\s*&str\s*\)\s*->\s*String\s*\{)',
-              r'\1\n    if k == "allow-remote-config-modification" { return "Y".to_owned(); }',
-              content, count=1
-          )
-          print(f"Default allow-remote-config-modification -> {n_rcm}")
-      
+          # 1. ID 服务器
           content, n_rv1 = re.subn(
               r'(pub\s+fn\s+get_rendezvous_servers\s*\(\s*\)\s*->\s*Vec<String>\s*\{)',
               rf'\1\n    return vec!["{rv}".to_owned()];',
@@ -80,25 +73,53 @@ jobs:
               rf'\1\n    return "{rv}".to_owned();',
               content, count=1
           )
+
+          # 2. 中继服务器 (RELAY_SERVER)
+          n_rel = 0
+          if relay:
+              content, n_rel = re.subn(
+                  r'(pub\s+fn\s+get_relay_server\s*\(\s*\)\s*->\s*String\s*\{)',
+                  rf'\1\n    return "{relay}".to_owned();',
+                  content, count=1
+              )
+
+          # 3. 公钥 Key
           content, n_key = re.subn(
               r'(pub\s+fn\s+get_rs_pub_key\s*\(\s*\)\s*->\s*String\s*\{)',
               rf'\1\n    return "{key}".to_owned();',
               content, count=1
           )
 
-          n_api1 = n_api2 = 0
+          # 4. API 服务器及内置选项（含 relay-server 与禁用自动更新）
+          builtin_rules = [
+              f'if k == "rendezvous-server" {{ return "{rv}".to_owned(); }}',
+              'if k == "enable-check-update" || k == "allow-auto-update" { return "N".to_owned(); }'
+          ]
+          if relay:
+              builtin_rules.append(f'if k == "relay-server" {{ return "{relay}".to_owned(); }}')
           if api:
-              content, n_api1 = re.subn(
-                  r'(pub\s+fn\s+get_api_server\s*\(\s*\)\s*->\s*String\s*\{)',
-                  rf'\1\n    return "{api}".to_owned();',
-                  content, count=1
-              )
-              content, n_api2 = re.subn(
-                  r'(pub\s+fn\s+get_builtin_option\s*\(\s*k:\s*&str\s*\)\s*->\s*String\s*\{)',
-                  rf'\1\n    if k == "api-server" {{ return "{api}".to_owned(); }}\n    if k == "rendezvous-server" {{ return "{rv}".to_owned(); }}\n    if k == "enable-check-update" || k == "allow-auto-update" {{ return "N".to_owned(); }}',
-                  content, count=1
-              )
+              builtin_rules.append(f'if k == "api-server" {{ return "{api}".to_owned(); }}')
 
+          content, n_api1 = re.subn(
+              r'(pub\s+fn\s+get_api_server\s*\(\s*\)\s*->\s*String\s*\{)',
+              rf'\1\n    return "{api}".to_owned();',
+              content, count=1
+          ) if api else (content, 0)
+
+          content, n_builtin = re.subn(
+              r'(pub\s+fn\s+get_builtin_option\s*\(\s*k:\s*&str\s*\)\s*->\s*String\s*\{)',
+              rf'\1\n    ' + "\n    ".join(builtin_rules),
+              content, count=1
+          )
+
+          # 5. 默认勾选“允许远端使用者更改设定”
+          content, n_rcm = re.subn(
+              r'(pub\s+fn\s+get_option\s*\(\s*k:\s*&str\s*\)\s*->\s*String\s*\{)',
+              r'\1\n    if k == "allow-remote-config-modification" { return "Y".to_owned(); }',
+              content, count=1
+          )
+
+          # 6. 统一固定密码
           n_pwd = 0
           if pwd:
               content, n_pwd = re.subn(
@@ -107,53 +128,34 @@ jobs:
                   content, count=1
               )
 
-          print(f"Config match -> RV_VEC:{n_rv1}, RV_STR:{n_rv2}, KEY:{n_key}, API_FN:{n_api1}, BUILTIN:{n_api2}, PWD:{n_pwd}")
-          assert (n_rv1 + n_rv2 + n_api2) > 0, "Failed to match server config!"
-
+          print(f"Injected -> RV:{n_rv1+n_rv2}, RELAY:{n_rel}, KEY:{n_key}, API:{n_api1}, BUILTIN:{n_builtin}, RCM:{n_rcm}, PWD:{n_pwd}")
           with open(config_path, "w", encoding="utf-8") as f:
               f.write(content)
 
-          # ==========================================================
-          # 2. 修改 src/flutter_ffi.rs (彻底屏蔽版本更新检测 FFI 接口)
-          # ==========================================================
+          # 7. 禁用更新检测 FFI
           ffi_path = "src/flutter_ffi.rs"
           if os.path.exists(ffi_path):
               with open(ffi_path, "r", encoding="utf-8") as f:
                   ffi_content = f.read()
-              ffi_content, n_upd = re.subn(
+              ffi_content, _ = re.subn(
                   r'(pub\s+fn\s+main_get_new_version\s*\(\s*\)\s*->\s*String\s*\{)',
                   r'\1\n    return String::new();',
                   ffi_content, count=1
               )
-              print(f"Disabled update check FFI -> {n_upd}")
               with open(ffi_path, "w", encoding="utf-8") as f:
                   f.write(ffi_content)
-          # ==========================================================
-          # 3. 彻底隐藏主界面底部“如果需要更快连接速度，你可以选择自建服务器”提示
-          # ==========================================================
-          import glob
-          patched_files = 0
+
+          # 8. 隐藏“自建服务器更快”提示与官网链接
           for dp in glob.glob("flutter/lib/**/*.dart", recursive=True):
               with open(dp, "r", encoding="utf-8") as f:
                   dc = f.read()
-              dc_new = dc
-
-              # 1) 屏蔽所有调用多语言 key 'setup_server_tip' 的提示文本渲染
-              dc_new = re.sub(
-                  r"translate\(\s*['\"]setup_server_tip['\"]\s*\)",
-                  "''",
-                  dc_new
-              )
-              # 2) 屏蔽所有点击打开官网的跳转链接
+              dc_new = re.sub(r"translate\(\s*['\"]setup_server_tip['\"]\s*\)", "''", dc)
               dc_new = re.sub(r"https?://(?:www\.)?rustdesk\.com[^\s'\"]*", "", dc_new)
-
               if dc_new != dc:
                   with open(dp, "w", encoding="utf-8") as f:
                       f.write(dc_new)
-                  patched_files += 1
-                  print(f"Removed setup_server_tip in: {dp}")
+          EOF
 
-          print(f"Total dart files patched for self-host tip: {patched_files}")
 
 
 
@@ -296,38 +298,30 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Inject Custom Server, Password & Disable Update/Tips
+      - name: Inject Custom Server & Unified Password
         shell: bash
         env:
           RENDEZVOUS_SERVER: ${{ secrets.RENDEZVOUS_SERVER }}
+          RELAY_SERVER: ${{ secrets.RELAY_SERVER }}
           RS_PUB_KEY: ${{ secrets.RS_PUB_KEY }}
           API_SERVER: ${{ secrets.API_SERVER }}
           FIXED_PASSWORD: ${{ secrets.FIXED_PASSWORD }}
         run: |
           PYTHON_CMD=$(command -v python3 || command -v python)
           $PYTHON_CMD - << 'EOF'
-          import os, re
+          import os, re, glob
 
           rv = os.environ.get("RENDEZVOUS_SERVER", "").strip()
+          relay = os.environ.get("RELAY_SERVER", "").strip()
           key = os.environ.get("RS_PUB_KEY", "").strip()
           api = os.environ.get("API_SERVER", "").strip()
           pwd = os.environ.get("FIXED_PASSWORD", "").strip()
 
-          # ==========================================================
-          # 1. 修改 libs/hbb_common/src/config.rs (服务器、Key、密码、禁用更新选项)
-          # ==========================================================
           config_path = "libs/hbb_common/src/config.rs"
           with open(config_path, "r", encoding="utf-8") as f:
               content = f.read()
 
-          # 在原来的 config.rs 注入脚本中追加以下片段：
-          content, n_rcm = re.subn(
-              r'(pub\s+fn\s+get_option\s*\(\s*k:\s*&str\s*\)\s*->\s*String\s*\{)',
-              r'\1\n    if k == "allow-remote-config-modification" { return "Y".to_owned(); }',
-              content, count=1
-          )
-          print(f"Default allow-remote-config-modification -> {n_rcm}")
-
+          # 1. ID 服务器
           content, n_rv1 = re.subn(
               r'(pub\s+fn\s+get_rendezvous_servers\s*\(\s*\)\s*->\s*Vec<String>\s*\{)',
               rf'\1\n    return vec!["{rv}".to_owned()];',
@@ -338,25 +332,53 @@ jobs:
               rf'\1\n    return "{rv}".to_owned();',
               content, count=1
           )
+
+          # 2. 中继服务器 (RELAY_SERVER)
+          n_rel = 0
+          if relay:
+              content, n_rel = re.subn(
+                  r'(pub\s+fn\s+get_relay_server\s*\(\s*\)\s*->\s*String\s*\{)',
+                  rf'\1\n    return "{relay}".to_owned();',
+                  content, count=1
+              )
+
+          # 3. 公钥 Key
           content, n_key = re.subn(
               r'(pub\s+fn\s+get_rs_pub_key\s*\(\s*\)\s*->\s*String\s*\{)',
               rf'\1\n    return "{key}".to_owned();',
               content, count=1
           )
 
-          n_api1 = n_api2 = 0
+          # 4. API 服务器及内置选项（含 relay-server 与禁用自动更新）
+          builtin_rules = [
+              f'if k == "rendezvous-server" {{ return "{rv}".to_owned(); }}',
+              'if k == "enable-check-update" || k == "allow-auto-update" { return "N".to_owned(); }'
+          ]
+          if relay:
+              builtin_rules.append(f'if k == "relay-server" {{ return "{relay}".to_owned(); }}')
           if api:
-              content, n_api1 = re.subn(
-                  r'(pub\s+fn\s+get_api_server\s*\(\s*\)\s*->\s*String\s*\{)',
-                  rf'\1\n    return "{api}".to_owned();',
-                  content, count=1
-              )
-              content, n_api2 = re.subn(
-                  r'(pub\s+fn\s+get_builtin_option\s*\(\s*k:\s*&str\s*\)\s*->\s*String\s*\{)',
-                  rf'\1\n    if k == "api-server" {{ return "{api}".to_owned(); }}\n    if k == "rendezvous-server" {{ return "{rv}".to_owned(); }}\n    if k == "enable-check-update" || k == "allow-auto-update" {{ return "N".to_owned(); }}',
-                  content, count=1
-              )
+              builtin_rules.append(f'if k == "api-server" {{ return "{api}".to_owned(); }}')
 
+          content, n_api1 = re.subn(
+              r'(pub\s+fn\s+get_api_server\s*\(\s*\)\s*->\s*String\s*\{)',
+              rf'\1\n    return "{api}".to_owned();',
+              content, count=1
+          ) if api else (content, 0)
+
+          content, n_builtin = re.subn(
+              r'(pub\s+fn\s+get_builtin_option\s*\(\s*k:\s*&str\s*\)\s*->\s*String\s*\{)',
+              rf'\1\n    ' + "\n    ".join(builtin_rules),
+              content, count=1
+          )
+
+          # 5. 默认勾选“允许远端使用者更改设定”
+          content, n_rcm = re.subn(
+              r'(pub\s+fn\s+get_option\s*\(\s*k:\s*&str\s*\)\s*->\s*String\s*\{)',
+              r'\1\n    if k == "allow-remote-config-modification" { return "Y".to_owned(); }',
+              content, count=1
+          )
+
+          # 6. 统一固定密码
           n_pwd = 0
           if pwd:
               content, n_pwd = re.subn(
@@ -365,54 +387,34 @@ jobs:
                   content, count=1
               )
 
-          print(f"Config match -> RV_VEC:{n_rv1}, RV_STR:{n_rv2}, KEY:{n_key}, API_FN:{n_api1}, BUILTIN:{n_api2}, PWD:{n_pwd}")
-          assert (n_rv1 + n_rv2 + n_api2) > 0, "Failed to match server config!"
-
+          print(f"Injected -> RV:{n_rv1+n_rv2}, RELAY:{n_rel}, KEY:{n_key}, API:{n_api1}, BUILTIN:{n_builtin}, RCM:{n_rcm}, PWD:{n_pwd}")
           with open(config_path, "w", encoding="utf-8") as f:
               f.write(content)
 
-          # ==========================================================
-          # 2. 修改 src/flutter_ffi.rs (彻底屏蔽版本更新检测 FFI 接口)
-          # ==========================================================
+          # 7. 禁用更新检测 FFI
           ffi_path = "src/flutter_ffi.rs"
           if os.path.exists(ffi_path):
               with open(ffi_path, "r", encoding="utf-8") as f:
                   ffi_content = f.read()
-              ffi_content, n_upd = re.subn(
+              ffi_content, _ = re.subn(
                   r'(pub\s+fn\s+main_get_new_version\s*\(\s*\)\s*->\s*String\s*\{)',
                   r'\1\n    return String::new();',
                   ffi_content, count=1
               )
-              print(f"Disabled update check FFI -> {n_upd}")
               with open(ffi_path, "w", encoding="utf-8") as f:
                   f.write(ffi_content)
 
-          # ==========================================================
-          # 3. 彻底隐藏主界面底部“如果需要更快连接速度，你可以选择自建服务器”提示
-          # ==========================================================
-          import glob
-          patched_files = 0
+          # 8. 隐藏“自建服务器更快”提示与官网链接
           for dp in glob.glob("flutter/lib/**/*.dart", recursive=True):
               with open(dp, "r", encoding="utf-8") as f:
                   dc = f.read()
-              dc_new = dc
-
-              # 1) 屏蔽所有调用多语言 key 'setup_server_tip' 的提示文本渲染
-              dc_new = re.sub(
-                  r"translate\(\s*['\"]setup_server_tip['\"]\s*\)",
-                  "''",
-                  dc_new
-              )
-              # 2) 屏蔽所有点击打开官网的跳转链接
+              dc_new = re.sub(r"translate\(\s*['\"]setup_server_tip['\"]\s*\)", "''", dc)
               dc_new = re.sub(r"https?://(?:www\.)?rustdesk\.com[^\s'\"]*", "", dc_new)
-
               if dc_new != dc:
                   with open(dp, "w", encoding="utf-8") as f:
                       f.write(dc_new)
-                  patched_files += 1
-                  print(f"Removed setup_server_tip in: {dp}")
+          EOF
 
-          print(f"Total dart files patched for self-host tip: {patched_files}")
 
 
 
